@@ -1,0 +1,171 @@
+using System.Net;
+
+namespace CoreLink.PlcSimulator;
+
+internal static class RegisterMap
+{
+    private static readonly RegisterInfo[] InputMap =
+    [
+        new("Measurme", 1, RegisterKind.Word),
+        new("Pressure_1", 8, RegisterKind.Float),
+        new("Opko_1", 12, RegisterKind.Float),
+        new("StatOpko_1", 14, RegisterKind.Word),
+        new("TemperatureOutlet", 20, RegisterKind.Float),
+        new("TemperatureVaporizer", 22, RegisterKind.Float),
+        new("TemperatureBath", 24, RegisterKind.Float),
+        new("PUMP_1RPM", 30, RegisterKind.Float),
+        new("PUMP_1SCFStage", 34, RegisterKind.Float),
+        new("PUMP_1TotalSCFM", 42, RegisterKind.Float)
+    ];
+
+    /// <summary>
+    /// Полная физическая карта Modbus-регистров.
+    /// </summary>
+    public static void Print(
+        IPAddress endpointAddress,
+        int port,
+        byte unitId,
+        (ushort[] Input, ushort[] Holding, long Generation) registers)
+    {
+        var (snapshot, holdingSnapshot, generation) = registers;
+
+        SimulatorConsole.PrintLocked(() =>
+        {
+            Console.WriteLine();
+
+            Console.WriteLine(
+                "==============================================================");
+
+            Console.WriteLine("PLC PHYSICAL REGISTER MAP");
+
+            Console.WriteLine(
+                "==============================================================");
+
+            Console.WriteLine(
+                $"Endpoint    : {endpointAddress}:{port}");
+
+            Console.WriteLine(
+                $"UnitId      : {unitId}");
+
+            Console.WriteLine(
+                "Function    : 04 - Read Input Registers");
+
+            Console.WriteLine(
+                "Word order  : LOW WORD -> HIGH WORD");
+
+            Console.WriteLine(
+                $"Generation  : {generation}");
+
+            Console.WriteLine(
+                $"Registers   : {snapshot.Length}");
+
+            Console.WriteLine();
+
+            Console.WriteLine(
+                $"{"ADDR",4}  {"NAME",-15} " +
+                $"{"TYPE",-8} {"DEC",6}  {"HEX",4}  BIN");
+
+            Console.WriteLine(new string('-', 65));
+
+            for (int address = 0;
+                 address < snapshot.Length;
+                 address++)
+            {
+                var (name, kind) =
+                    DescribeAddress(address);
+
+                ushort word = snapshot[address];
+
+                Console.WriteLine(
+                    $"{address,4}  {name,-15} " +
+                    $"{kind,-8} {word,6}  {word:X4}  " +
+                    Convert.ToString(word, 2)
+                        .PadLeft(16, '0'));
+            }
+
+            Console.WriteLine();
+
+            Console.WriteLine("DECODED VALUES");
+            Console.WriteLine(new string('-', 65));
+
+            foreach (RegisterInfo register in InputMap)
+            {
+                if (register.Kind == RegisterKind.Word)
+                {
+                    Console.WriteLine(
+                        $"{register.Name,-15} = " +
+                        $"{snapshot[register.Address]} (Word)");
+                }
+                else
+                {
+                    uint bits =
+                        snapshot[register.Address] |
+                        ((uint)snapshot[register.Address + 1] << 16);
+
+                    float value =
+                        BitConverter.UInt32BitsToSingle(bits);
+
+                    Console.WriteLine(
+                        $"{register.Name,-15} = " +
+                        $"{value,12:F3} [0x{bits:X8}]");
+                }
+            }
+
+            Console.WriteLine(
+                "==============================================================");
+
+            Console.WriteLine("HOLDING REGISTERS (FC03 / FC06 / FC16)");
+            Console.WriteLine("Addresses 20..23: diagnostic write test block");
+            Console.WriteLine(new string('-', 65));
+            for (int address = 0; address < holdingSnapshot.Length; address++)
+            {
+                var (name, kind) = address is >= 20 and <= 23
+                    ? ($"TestWrite_{address - 20}", "WORD")
+                    : DescribeAddress(address);
+                Console.WriteLine(
+                    $"{address,4}  {name,-15} {kind,-8} " +
+                    $"{holdingSnapshot[address],6}  " +
+                    $"{holdingSnapshot[address]:X4}");
+            }
+            Console.WriteLine(
+                "==============================================================");
+
+            Console.WriteLine();
+        });
+    }
+
+    private static (string Name, string Kind)
+        DescribeAddress(int address)
+    {
+        foreach (RegisterInfo register in InputMap)
+        {
+            if (address == register.Address)
+            {
+                return register.Kind == RegisterKind.Word
+                    ? (register.Name, "WORD")
+                    : (register.Name + ".Lo", "FLOAT");
+            }
+
+            if (register.Kind == RegisterKind.Float &&
+                address == register.Address + 1)
+            {
+                return (
+                    register.Name + ".Hi",
+                    "FLOAT");
+            }
+        }
+
+        return ("-- unused --", "--");
+    }
+
+    private readonly record struct RegisterInfo(
+        string Name,
+        int Address,
+        RegisterKind Kind);
+
+    private enum RegisterKind
+    {
+        Word,
+        Float
+    }
+}

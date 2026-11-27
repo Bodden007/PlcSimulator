@@ -1,0 +1,204 @@
+namespace CoreLink.PlcSimulator;
+
+internal sealed class PlcRegisters
+{
+    private readonly object _registerLock = new();
+
+    // Input Registers (FC04) и Holding Registers (FC03/06/16)
+    // — независимые области Modbus.
+    private readonly ushort[] _registers = new ushort[44];
+    // Holding: 0..23, адреса 20..23 — отдельные тестовые регистры.
+    private readonly ushort[] _holdingRegisters = new ushort[24];
+
+    private int _fixedValues;
+    private long _generation;
+
+    public PlcRegisters()
+    {
+        // Состояние устройства, а не случайный сигнал.
+        // Сохраняется при Stop/Start в режиме --cycle.
+        _registers[1] = 1;
+
+        // Контрольный Holding-блок для FC03/06/16.
+        // Порядок Float: младшее WORD, затем старшее.
+        _holdingRegisters[0] = 1;
+        _holdingRegisters[1] = 17;
+        _holdingRegisters[3] = 42;
+        WriteFloat(_holdingRegisters, 5, 1234.5f);
+        for (int registerAddress = 7; registerAddress <= 15; registerAddress += 2)
+            WriteFloat(_holdingRegisters, registerAddress, 10.5f + registerAddress);
+    }
+
+    /// <summary>
+    /// Ручная установка Measurme от 0 до 9.
+    ///
+    /// 0 = отсутствие системы единиц.
+    /// 1 = UA.
+    /// 2 = EU.
+    /// 3..9 = дополнительные или неизвестные системы.
+    ///
+    /// Значение сохраняется до следующего ручного изменения.
+    /// Генератор случайных значений его не изменяет.
+    /// </summary>
+    public void SetMeasurme(ushort value)
+    {
+        if (value > 9)
+            throw new ArgumentOutOfRangeException(nameof(value));
+
+        ushort previous;
+
+        lock (_registerLock)
+        {
+            previous = _registers[1];
+            _registers[1] = value;
+            GenerateRegistersLocked();
+        }
+
+        if (previous == value)
+        {
+            SimulatorConsole.Log($"MEASURME unchanged: {value}");
+            return;
+        }
+
+        string description = value switch
+        {
+            0 => "NONE",
+            1 => "US",
+            2 => "METRIC",
+            _ => "UNREGISTERED / TEST"
+        };
+
+        SimulatorConsole.Log(
+            $"MEASURME: {previous} -> {value} ({description})");
+    }
+    /// <summary>
+    /// Переключает входные регистры между случайными и фиксированными
+    /// значениями для проверки точности декодирования ReadAsync.
+    /// Holding Registers сохраняют записанные клиентом значения.
+    /// </summary>
+    public void ToggleFixedValues()
+    {
+        bool fixedMode;
+        lock (_registerLock)
+        {
+            fixedMode = _fixedValues == 0;
+            _fixedValues = fixedMode ? 1 : 0;
+            GenerateRegistersLocked();
+        }
+
+        SimulatorConsole.Log(fixedMode
+            ? "INPUT FIXED: P1=1500 psi / 103.42 bar, OPKO=1800 psi / 124.11 bar, RPM=1200"
+            : "INPUT RANDOM: values update every second");
+    }
+
+    /// <summary>
+    /// Возвращает актуальные значения для консоли.
+    /// </summary>
+    public string GetLiveValues()
+    {
+        lock (_registerLock)
+        {
+            float pressure = ReadFloat(8);
+            float opko = ReadFloat(12);
+            float rpm = ReadFloat(30);
+
+            return
+                $"Gen={_generation} " +
+                $"Mode={(_fixedValues == 1 ? "FIXED" : "RANDOM")} " +
+                $"Measurme={_registers[1]} " +
+                $"P1={pressure:F1} " +
+                $"OPKO={opko:F1} " +
+                $"RPM={rpm:F1}";
+        }
+    }
+
+    private float ReadFloat(int address)
+    {
+        uint bits =
+            _registers[address] |
+            ((uint)_registers[address + 1] << 16);
+
+        return BitConverter.UInt32BitsToSingle(bits);
+    }
+    /// <summary>
+    /// Генерирует случайные значения регистров.
+    /// </summary>
+    public void GenerateRegisters()
+    {
+        lock (_registerLock)
+            GenerateRegistersLocked();
+    }
+
+    private void GenerateRegistersLocked()
+    {
+        // Measurme (адрес 1) изменяется только с клавиатуры.
+        // Для проверки UI: готовые значения в системе 1 или 2.
+        // Симулятор не задаёт физические коэффициенты SCF -> нм³.
+        bool metric = _registers[1] == 2;
+
+        float pressure = _fixedValues == 1 ? 1500f : 1300f + Random.Shared.NextSingle() * 400f;
+        float opko = 1800f;
+
+        if (metric)
+        {
+            pressure = _fixedValues == 1 ? 103.42f : pressure * 0.0689476f;
+            opko = 124.11f;
+        }
+
+        WriteFloat(_registers, 8, pressure);
+        WriteFloat(_registers, 12, opko);
+        _registers[14] = (ushort)(_fixedValues == 1 ? 0 : Random.Shared.Next(0, 2));
+
+        WriteFloat(_registers, 20, _fixedValues == 1 ? 96f : 85f + Random.Shared.NextSingle() * 20f);
+        WriteFloat(_registers, 22, _fixedValues == 1 ? 85f : 75f + Random.Shared.NextSingle() * 20f);
+        WriteFloat(_registers, 24, _fixedValues == 1 ? 75f : 65f + Random.Shared.NextSingle() * 20f);
+        WriteFloat(_registers, 30, _fixedValues == 1 ? 1200f : Random.Shared.NextSingle() * 2000f);
+        WriteFloat(_registers, 34, metric
+            ? (_fixedValues == 1 ? 100f : Random.Shared.NextSingle() * 200f)
+            : (_fixedValues == 1 ? 3500f : Random.Shared.NextSingle() * 7000f));
+        WriteFloat(_registers, 42, metric
+            ? (_fixedValues == 1 ? 40f : Random.Shared.NextSingle() * 100f)
+            : (_fixedValues == 1 ? 1500f : Random.Shared.NextSingle() * 3500f));
+
+        _generation++;
+    }
+
+    /// <summary>
+    /// IEEE-754 Float32, младшее WORD, затем старшее WORD.
+    /// </summary>
+    private static void WriteFloat(
+        ushort[] registers,
+        int address,
+        float value)
+    {
+        uint bits = BitConverter.SingleToUInt32Bits(value);
+        registers[address] = (ushort)bits;
+        registers[address + 1] = (ushort)(bits >> 16);
+    }
+
+    public int GetLength(bool input) => (input ? _registers : _holdingRegisters).Length;
+
+    public void Read(bool input, int address, Span<ushort> destination)
+    {
+        lock (_registerLock)
+            (input ? _registers : _holdingRegisters).AsSpan(address, destination.Length).CopyTo(destination);
+    }
+
+    public void WriteHolding(int address, ushort value)
+    {
+        lock (_registerLock)
+            _holdingRegisters[address] = value;
+    }
+
+    public void WriteHolding(int address, ReadOnlySpan<ushort> values)
+    {
+        lock (_registerLock)
+            values.CopyTo(_holdingRegisters.AsSpan(address));
+    }
+
+    public (ushort[] Input, ushort[] Holding, long Generation) GetSnapshot()
+    {
+        lock (_registerLock)
+            return ((ushort[])_registers.Clone(), (ushort[])_holdingRegisters.Clone(), _generation);
+    }
+}
