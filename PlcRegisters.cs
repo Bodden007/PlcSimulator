@@ -2,6 +2,12 @@ namespace CoreLink.PlcSimulator;
 
 internal sealed class PlcRegisters
 {
+    private const int PressureAddress = 8;
+    private const int OpkoSetpointAddress = 8;
+    private const int SetOpkoAddress = 10;
+    private const int OpkoInputAddress = 12;
+    private const int OpkoStatusAddress = 14;
+
     private readonly object _registerLock = new();
 
     // Input Registers (FC04) и Holding Registers (FC03/06/16)
@@ -12,6 +18,8 @@ internal sealed class PlcRegisters
 
     private int _fixedValues;
     private long _generation;
+    private bool _opkoSetpointApplied;
+    private bool _opkoAlarmLatched;
 
     public PlcRegisters()
     {
@@ -25,7 +33,8 @@ internal sealed class PlcRegisters
         _holdingRegisters[1] = 17;
         _holdingRegisters[3] = 42;
         WriteFloat(_holdingRegisters, 5, 1234.5f);
-        for (int registerAddress = 7; registerAddress <= 15; registerAddress += 2)
+        // Адреса 8–10 зарезервированы для данных и команды ОПКО.
+        for (int registerAddress = 11; registerAddress <= 15; registerAddress += 2)
             WriteFloat(_holdingRegisters, registerAddress, 10.5f + registerAddress);
     }
 
@@ -74,7 +83,6 @@ internal sealed class PlcRegisters
     /// <summary>
     /// Переключает входные регистры между случайными и фиксированными
     /// значениями для проверки точности декодирования ReadAsync.
-    /// Holding Registers сохраняют записанные клиентом значения.
     /// </summary>
     public void ToggleFixedValues()
     {
@@ -87,7 +95,7 @@ internal sealed class PlcRegisters
         }
 
         SimulatorConsole.Log(fixedMode
-            ? "INPUT FIXED: P1=1500 psi / 103.42 bar, OPKO=1800 psi / 124.11 bar, RPM=1200"
+            ? "INPUT FIXED: P1=1500 psi / 103.42 bar, RPM=1200"
             : "INPUT RANDOM: values update every second");
     }
 
@@ -98,8 +106,8 @@ internal sealed class PlcRegisters
     {
         lock (_registerLock)
         {
-            float pressure = ReadFloat(8);
-            float opko = ReadFloat(12);
+            float pressure = ReadFloat(PressureAddress);
+            float opko = ReadFloat(OpkoInputAddress);
             float rpm = ReadFloat(30);
 
             return
@@ -121,12 +129,46 @@ internal sealed class PlcRegisters
         return BitConverter.UInt32BitsToSingle(bits);
     }
     /// <summary>
-    /// Генерирует случайные значения регистров.
+    /// Выполняет цикл ПЛК после обновления входных сигналов.
     /// </summary>
     public void GenerateRegisters()
     {
         lock (_registerLock)
+        {
             GenerateRegistersLocked();
+            RunOpkoCycleLocked();
+        }
+    }
+
+    private void RunOpkoCycleLocked()
+    {
+        if (_holdingRegisters[SetOpkoAddress] == 1)
+        {
+            _registers[OpkoInputAddress] = _holdingRegisters[OpkoSetpointAddress];
+            _registers[OpkoInputAddress + 1] = _holdingRegisters[OpkoSetpointAddress + 1];
+            _opkoSetpointApplied = true;
+        }
+
+        if (!_opkoSetpointApplied)
+            return;
+
+        float opko = ReadFloat(OpkoInputAddress);
+        float pressure = ReadFloat(PressureAddress);
+        bool exceeded = pressure > opko && pressure < 22222f;
+
+        if (exceeded)
+        {
+            _opkoAlarmLatched = true;
+            _registers[OpkoStatusAddress] = 1;
+            _holdingRegisters[SetOpkoAddress] = 0;
+        }
+
+        if (_opkoAlarmLatched && _holdingRegisters[SetOpkoAddress] == 1 && !exceeded)
+        {
+            _opkoAlarmLatched = false;
+            _registers[OpkoStatusAddress] = 0;
+            _holdingRegisters[SetOpkoAddress] = 0;
+        }
     }
 
     private void GenerateRegistersLocked()
@@ -137,17 +179,10 @@ internal sealed class PlcRegisters
         bool metric = _registers[1] == 2;
 
         float pressure = _fixedValues == 1 ? 1500f : 1300f + Random.Shared.NextSingle() * 400f;
-        float opko = 1800f;
-
         if (metric)
-        {
             pressure = _fixedValues == 1 ? 103.42f : pressure * 0.0689476f;
-            opko = 124.11f;
-        }
 
-        WriteFloat(_registers, 8, pressure);
-        WriteFloat(_registers, 12, opko);
-        _registers[14] = (ushort)(_fixedValues == 1 ? 0 : Random.Shared.Next(0, 2));
+        WriteFloat(_registers, PressureAddress, pressure);
 
         WriteFloat(_registers, 20, _fixedValues == 1 ? 96f : 85f + Random.Shared.NextSingle() * 20f);
         WriteFloat(_registers, 22, _fixedValues == 1 ? 85f : 75f + Random.Shared.NextSingle() * 20f);

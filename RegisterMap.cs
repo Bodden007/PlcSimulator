@@ -9,7 +9,7 @@ internal static class RegisterMap
         new("Measurme", 1, RegisterKind.Word),
         new("Pressure_1", 8, RegisterKind.Float),
         new("Opko_1", 12, RegisterKind.Float),
-        new("StatOpko_1", 14, RegisterKind.Word),
+        new("StatOpko_1", 14, RegisterKind.Int16),
         new("TemperatureOutlet", 20, RegisterKind.Float),
         new("TemperatureVaporizer", 22, RegisterKind.Float),
         new("TemperatureBath", 24, RegisterKind.Float),
@@ -75,10 +75,11 @@ internal static class RegisterMap
                     DescribeAddress(address);
 
                 ushort word = snapshot[address];
+                int decimalValue = kind == "INT16" ? unchecked((short)word) : word;
 
                 Console.WriteLine(
                     $"{address,4}  {name,-15} " +
-                    $"{kind,-8} {word,6}  {word:X4}  " +
+                    $"{kind,-8} {decimalValue,6}  {word:X4}  " +
                     Convert.ToString(word, 2)
                         .PadLeft(16, '0'));
             }
@@ -95,6 +96,12 @@ internal static class RegisterMap
                     Console.WriteLine(
                         $"{register.Name,-15} = " +
                         $"{snapshot[register.Address]} (Word)");
+                }
+                else if (register.Kind == RegisterKind.Int16)
+                {
+                    Console.WriteLine(
+                        $"{register.Name,-15} = " +
+                        $"{unchecked((short)snapshot[register.Address])} (Int16)");
                 }
                 else
                 {
@@ -119,13 +126,19 @@ internal static class RegisterMap
             Console.WriteLine(new string('-', 65));
             for (int address = 0; address < holdingSnapshot.Length; address++)
             {
-                var (name, kind) = address is >= 20 and <= 23
-                    ? ($"TestWrite_{address - 20}", "WORD")
-                    : DescribeAddress(address);
+                var (name, kind) = address switch
+                {
+                    8 => ("OPKO_1.Lo", "FLOAT"),
+                    9 => ("OPKO_1.Hi", "FLOAT"),
+                    10 => ("SetOpko_1Lo", "INT16"),
+                    >= 20 and <= 23 => ($"TestWrite_{address - 20}", "WORD"),
+                    _ => DescribeAddress(address)
+                };
+                ushort word = holdingSnapshot[address];
+                int decimalValue = kind == "INT16" ? unchecked((short)word) : word;
                 Console.WriteLine(
                     $"{address,4}  {name,-15} {kind,-8} " +
-                    $"{holdingSnapshot[address],6}  " +
-                    $"{holdingSnapshot[address]:X4}");
+                    $"{decimalValue,6}  {word:X4}");
             }
             Console.WriteLine(
                 "==============================================================");
@@ -141,9 +154,12 @@ internal static class RegisterMap
         {
             if (address == register.Address)
             {
-                return register.Kind == RegisterKind.Word
-                    ? (register.Name, "WORD")
-                    : (register.Name + ".Lo", "FLOAT");
+                return register.Kind switch
+                {
+                    RegisterKind.Word => (register.Name, "WORD"),
+                    RegisterKind.Int16 => (register.Name, "INT16"),
+                    _ => (register.Name + ".Lo", "FLOAT")
+                };
             }
 
             if (register.Kind == RegisterKind.Float &&
@@ -166,6 +182,7 @@ internal static class RegisterMap
     private enum RegisterKind
     {
         Word,
+        Int16,
         Float
     }
 }
