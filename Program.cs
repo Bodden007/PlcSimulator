@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 
 namespace CoreLink.PlcSimulator;
@@ -34,6 +35,7 @@ internal static class Program
         SimulatorConsole.Log("Input values: random every 1 second; F = fixed test values");
         SimulatorConsole.Log("Supported: FC03 / FC04 / FC06 / FC16");
         SimulatorConsole.Log("M = map | V = verbose | H = hang FC03/FC04 | F = fixed/random | Q = quit");
+        SimulatorConsole.Log("P = enter Pressure_1 input limits");
         SimulatorConsole.Log("0..9 = Measurme | 0 = NONE | 1 = US | 2 = METRIC");
         SimulatorConsole.Log("Measurme initially 1 (US), changed only by keyboard");
 
@@ -96,6 +98,10 @@ internal static class Program
                             server.ToggleFixedValues();
                             break;
 
+                        case ConsoleKey.P:
+                            ReadPressureLimits(server);
+                            break;
+
                         case ConsoleKey.Q:
                             cts.Cancel();
                             break;
@@ -132,4 +138,26 @@ internal static class Program
             SimulatorConsole.Log("SIMULATOR STOPPED");
         }
     }
+
+    private static void ReadPressureLimits(PlcServer server)
+    {
+        SimulatorConsole.Log("Enter SRS Min, SRS Max, Target Min, Target Max separated by spaces (decimal point: .)");
+        string[]? parts = Console.ReadLine()?.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+
+        if (parts is not { Length: 4 } ||
+            !TryParseLimit(parts[0], out float srsMin) ||
+            !TryParseLimit(parts[1], out float srsMax) ||
+            !TryParseLimit(parts[2], out float targetMin) ||
+            !TryParseLimit(parts[3], out float targetMax))
+        {
+            SimulatorConsole.Log("Expected four finite numbers, for example: 100 200 120 180");
+            return;
+        }
+
+        server.SetPressureLimits(srsMin, srsMax, targetMin, targetMax);
+        SimulatorConsole.Log("Pressure_1 limits updated in Input Registers");
+    }
+
+    private static bool TryParseLimit(string text, out float value) =>
+        float.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out value) && float.IsFinite(value);
 }

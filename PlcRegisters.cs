@@ -7,14 +7,17 @@ internal sealed class PlcRegisters
     private const int SetOpkoAddress = 10;
     private const int OpkoInputAddress = 12;
     private const int OpkoStatusAddress = 14;
+    private const int PressureLimitsAddress = 100;
+    private const int PressureCommandAddress = 108;
+    private const int PressureLimitsWordCount = PressureCommandAddress - PressureLimitsAddress;
 
     private readonly object _registerLock = new();
 
     // Input Registers (FC04) и Holding Registers (FC03/06/16)
     // — независимые области Modbus.
-    private readonly ushort[] _registers = new ushort[44];
-    // Holding: 0..23, адреса 20..23 — отдельные тестовые регистры.
-    private readonly ushort[] _holdingRegisters = new ushort[24];
+    private readonly ushort[] _registers = new ushort[109];
+    // Адреса Holding 20..23 — отдельные тестовые регистры.
+    private readonly ushort[] _holdingRegisters = new ushort[109];
 
     private int _fixedValues;
     private long _generation;
@@ -213,6 +216,17 @@ internal sealed class PlcRegisters
 
     public int GetLength(bool input) => (input ? _registers : _holdingRegisters).Length;
 
+    public void SetPressureLimits(float srsMin, float srsMax, float targetMin, float targetMax)
+    {
+        lock (_registerLock)
+        {
+            WriteFloat(_registers, PressureLimitsAddress, srsMin);
+            WriteFloat(_registers, PressureLimitsAddress + 2, srsMax);
+            WriteFloat(_registers, PressureLimitsAddress + 4, targetMin);
+            WriteFloat(_registers, PressureLimitsAddress + 6, targetMax);
+        }
+    }
+
     public void Read(bool input, int address, Span<ushort> destination)
     {
         lock (_registerLock)
@@ -222,13 +236,29 @@ internal sealed class PlcRegisters
     public void WriteHolding(int address, ushort value)
     {
         lock (_registerLock)
+        {
             _holdingRegisters[address] = value;
+            ApplyPressureCommandLocked();
+        }
     }
 
     public void WriteHolding(int address, ReadOnlySpan<ushort> values)
     {
         lock (_registerLock)
+        {
             values.CopyTo(_holdingRegisters.AsSpan(address));
+            ApplyPressureCommandLocked();
+        }
+    }
+
+    private void ApplyPressureCommandLocked()
+    {
+        if (_holdingRegisters[PressureCommandAddress] != 1)
+            return;
+
+        _registers.AsSpan(PressureLimitsAddress, PressureLimitsWordCount)
+            .CopyTo(_holdingRegisters.AsSpan(PressureLimitsAddress));
+        _holdingRegisters[PressureCommandAddress] = 0;
     }
 
     public (ushort[] Input, ushort[] Holding, long Generation) GetSnapshot()

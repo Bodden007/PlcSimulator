@@ -133,6 +133,9 @@ internal sealed class PlcServer : IAsyncDisposable
 
     public void SetMeasurme(ushort value) => _registers.SetMeasurme(value);
 
+    public void SetPressureLimits(float srsMin, float srsMax, float targetMin, float targetMax) =>
+        _registers.SetPressureLimits(srsMin, srsMax, targetMin, targetMax);
+
     public void ToggleFixedValues() => _registers.ToggleFixedValues();
 
     public string GetLiveValues() => _registers.GetLiveValues();

@@ -15,7 +15,12 @@ internal static class RegisterMap
         new("TemperatureBath", 24, RegisterKind.Float),
         new("PUMP_1RPM", 30, RegisterKind.Float),
         new("PUMP_1SCFStage", 34, RegisterKind.Float),
-        new("PUMP_1TotalSCFM", 42, RegisterKind.Float)
+        new("PUMP_1TotalSCFM", 42, RegisterKind.Float),
+        new("Pressure_1 SRS Min", 100, RegisterKind.Float),
+        new("Pressure_1 SRS Max", 102, RegisterKind.Float),
+        new("Pressure_1 Target Min", 104, RegisterKind.Float),
+        new("Pressure_1 Target Max", 106, RegisterKind.Float),
+        new("Pressure_1 Command", 108, RegisterKind.Word)
     ];
 
     /// <summary>
@@ -62,7 +67,7 @@ internal static class RegisterMap
             Console.WriteLine();
 
             Console.WriteLine(
-                $"{"ADDR",4}  {"NAME",-15} " +
+                $"{"ADDR",4}  {"NAME",-24} " +
                 $"{"TYPE",-8} {"DEC",6}  {"HEX",4}  BIN");
 
             Console.WriteLine(new string('-', 65));
@@ -78,7 +83,7 @@ internal static class RegisterMap
                 int decimalValue = kind == "INT16" ? unchecked((short)word) : word;
 
                 Console.WriteLine(
-                    $"{address,4}  {name,-15} " +
+                    $"{address,4}  {name,-24} " +
                     $"{kind,-8} {decimalValue,6}  {word:X4}  " +
                     Convert.ToString(word, 2)
                         .PadLeft(16, '0'));
@@ -94,13 +99,13 @@ internal static class RegisterMap
                 if (register.Kind == RegisterKind.Word)
                 {
                     Console.WriteLine(
-                        $"{register.Name,-15} = " +
+                        $"{register.Name,-24} = " +
                         $"{snapshot[register.Address]} (Word)");
                 }
                 else if (register.Kind == RegisterKind.Int16)
                 {
                     Console.WriteLine(
-                        $"{register.Name,-15} = " +
+                        $"{register.Name,-24} = " +
                         $"{unchecked((short)snapshot[register.Address])} (Int16)");
                 }
                 else
@@ -113,7 +118,7 @@ internal static class RegisterMap
                         BitConverter.UInt32BitsToSingle(bits);
 
                     Console.WriteLine(
-                        $"{register.Name,-15} = " +
+                        $"{register.Name,-24} = " +
                         $"{value,12:F3} [0x{bits:X8}]");
                 }
             }
@@ -137,7 +142,7 @@ internal static class RegisterMap
                 ushort word = holdingSnapshot[address];
                 int decimalValue = kind == "INT16" ? unchecked((short)word) : word;
                 Console.WriteLine(
-                    $"{address,4}  {name,-15} {kind,-8} " +
+                    $"{address,4}  {name,-24} {kind,-8} " +
                     $"{decimalValue,6}  {word:X4}");
             }
             Console.WriteLine(
