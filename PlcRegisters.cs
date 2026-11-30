@@ -1,3 +1,4 @@
+
 namespace CoreLink.PlcSimulator;
 
 internal sealed class PlcRegisters
@@ -256,8 +257,8 @@ internal sealed class PlcRegisters
         if (_holdingRegisters[PressureCommandAddress] != 1)
             return;
 
-        _registers.AsSpan(PressureLimitsAddress, PressureLimitsWordCount)
-            .CopyTo(_holdingRegisters.AsSpan(PressureLimitsAddress));
+        _holdingRegisters.AsSpan(PressureLimitsAddress, PressureLimitsWordCount)
+            .CopyTo(_registers.AsSpan(PressureLimitsAddress));
         _holdingRegisters[PressureCommandAddress] = 0;
     }
 
